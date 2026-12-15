@@ -87,12 +87,13 @@ rules. Capture is read-only unless
 to disk. Posting a status is a separate explicit `publish` command.
 
 ```bash
-python scripts/pr_review.py capture --repo OWNER/REPO --pr PR_NUMBER \
+release-policy pr-review capture --repo OWNER/REPO --pr PR_NUMBER \
   --policy .github/pr-review-policy.json --policy-sha "$PUBLISHED_POLICY_SHA" \
   --snapshot "$REVIEW_DIRECTORY/snapshot.json" --betterleaks "$BETTERLEAKS_BINARY" \
-  --gitleaks-rules "$GITLEAKS_RULES"
+  --gitleaks-rules "$GITLEAKS_RULES" \
+  --betterleaks-config .github/pr-review-betterleaks.toml
 # Use the locked environment and pinned engine source for the model step.
-PYTHONPATH="$PR_AGENT_SOURCE" "$PR_AGENT_PYTHON" scripts/pr_review.py review \
+PYTHONPATH="$PR_AGENT_SOURCE" "$PR_AGENT_PYTHON" scripts/pr_review_agent.py review \
   --policy .github/pr-review-policy.json --policy-sha "$PUBLISHED_POLICY_SHA" \
   --snapshot "$REVIEW_DIRECTORY/snapshot.json" --report "$REVIEW_DIRECTORY/review.json"
 ```
@@ -408,12 +409,18 @@ The dataset's Apache 2.0 licence is preserved in `benchmarks/LICENSE-AACR`.
 Prepare a small batch without paid calls:
 
 ```bash
-python scripts/pr_review_benchmark.py \
+release-policy pr-review benchmark \
   --cases benchmarks/pr-review-cases.json \
   --policy .github/pr-review-policy.json --policy-sha "$PUBLISHED_POLICY_SHA" \
   --output "$BENCHMARK_DIRECTORY" --limit 10 --betterleaks "$BETTERLEAKS_BINARY" \
-  --gitleaks-rules "$GITLEAKS_RULES"
+  --gitleaks-rules "$GITLEAKS_RULES" \
+  --betterleaks-config .github/pr-review-betterleaks.toml
 ```
+
+Running `pr-review benchmark` against the post-cut-over engine scripts requires
+a `release-policy` binary built from `main` until the next release after
+`v0.15.0` is published, because `v0.15.0` predates retiring
+`scripts/pr_review.py`.
 
 Public GitHub API access needs enough read quota. Once the pinned PR-Agent
 environment and authorised Anthropic key are provisioned, use its Python and add
@@ -437,7 +444,7 @@ contract regressions and prepare the fixed set using a fresh output directory:
 
 ```bash
 python -m unittest discover -s tests -p "test_pr_review*.py" -v
-python scripts/pr_review_benchmark.py \
+release-policy pr-review benchmark \
   --cases benchmarks/pr-review-controls.json \
   --policy .github/pr-review-policy.json --policy-sha "$POLICY_SHA" \
   --output control-snapshots --limit 6
@@ -464,7 +471,7 @@ the same configuration and selected cases. Repetitions need a fresh directory.
 Summarise explicitly selected sanitised journals without source or model calls:
 
 ```bash
-python scripts/pr_review_measurements.py \
+release-policy pr-review measurements \
   --journal attempt1=first.review.receipts.json \
   --journal attempt2=second.review.receipts.json \
   --output operational-summary.json
