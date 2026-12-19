@@ -1,7 +1,8 @@
 // Copyright 2026 Ryan Duguid
 // SPDX-License-Identifier: Apache-2.0
 
-//! Secret-scanning contract for PR review snapshots via pinned Betterleaks + Gitleaks 8.30.1 rules.
+//! Secret-scanning contract for PR review snapshots via pinned Betterleaks + Gitleaks 8.30.1 rules
+//! (translated to Betterleaks v2 syntax).
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -12,10 +13,25 @@ use std::time::{Duration, Instant};
 use fancy_regex::Regex as FancyRegex;
 use serde_json::Value;
 
-use super::{COPY_STRETCH_BYTES, GITLEAKS_RULES_SHA256, ReviewError, field, field_str, require};
+use super::{
+    COPY_STRETCH_BYTES, GITLEAKS_RULES_SHA256, GITLEAKS_RULES_V2_SHA256, ReviewError, field,
+    field_str, gitleaks_v2, require,
+};
 use crate::{common, py};
 
 pub const SCANNER_TIMEOUT: Duration = Duration::from_secs(60);
+
+// Betterleaks 2.0.3 reads these variables. Inherited, they could name an
+// ignore file, key fingerprints or send a found secret to its provider; the
+// scan sets what it needs by flag.
+const BETTERLEAKS_ENV: [&str; 6] = [
+    "BETTERLEAKS_IGNORE_FILE",
+    "BETTERLEAKS_VALIDATE",
+    "BETTERLEAKS_ANALYZE",
+    "BETTERLEAKS_CONFIG",
+    "BETTERLEAKS_CONFIG_TOML",
+    "BETTERLEAKS_FINGERPRINT_HMAC_KEY",
+];
 
 // Gitleaks 8.30.1 decodes 32 or more hex digits even when other base64
 // characters follow them; Betterleaks then reads the whole word as base64.
@@ -165,11 +181,15 @@ fn run_scanner_io(
     payload: Arc<[u8]>,
     timeout: Duration,
 ) -> std::io::Result<bool> {
-    let mut child = Command::new(resolved_exe)
+    let mut command = Command::new(resolved_exe);
+    for name in BETTERLEAKS_ENV {
+        command.env_remove(name);
+    }
+    let mut child = command
         .args(["stdin", "--config"])
         .arg(config)
         .args([
-            "--ignore-gitleaks-allow",
+            "--no-allow-signatures",
             "--no-banner",
             "--redact",
             "--exit-code",
@@ -227,16 +247,45 @@ pub fn scan_context(
     gitleaks_rules: &Path,
     betterleaks_config: &Path,
 ) -> Result<(), ReviewError> {
-    scan_context_with(
+    scan_translated(
         snapshot,
         executable,
         gitleaks_rules,
         betterleaks_config,
-        GITLEAKS_RULES_SHA256,
+        (GITLEAKS_RULES_SHA256, GITLEAKS_RULES_V2_SHA256),
         SCANNER_TIMEOUT,
     )
 }
 
+/// Check the Gitleaks rules against `sha256s.0`, translate them to Betterleaks
+/// v2 syntax and scan with the translation, which must hash to `sha256s.1`.
+pub fn scan_translated(
+    snapshot: &Value,
+    executable: &str,
+    gitleaks_rules: &Path,
+    betterleaks_config: &Path,
+    sha256s: (&str, &str),
+    timeout: Duration,
+) -> Result<(), ReviewError> {
+    let original = std::fs::read(py::resolve(gitleaks_rules)).map_err(io_scan)?;
+    require(
+        common::sha256(&original) == sha256s.0,
+        "secret_scan_failed_or_unavailable",
+    )?;
+    let dir = tempfile::tempdir().map_err(io_scan)?;
+    let translated = dir.path().join("gitleaks-v2.toml");
+    std::fs::write(&translated, gitleaks_v2::translate(&original)?).map_err(io_scan)?;
+    scan_context_with(
+        snapshot,
+        executable,
+        &translated,
+        betterleaks_config,
+        sha256s.1,
+        timeout,
+    )
+}
+
+/// Scan with Gitleaks rules already in Betterleaks v2 syntax, used as given.
 pub fn scan_context_with(
     snapshot: &Value,
     executable: &str,
